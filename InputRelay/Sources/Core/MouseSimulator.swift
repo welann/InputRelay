@@ -15,6 +15,8 @@ class MouseSimulator {
     private var displayBoundsDirty = false
     private var movementRemainder = CGPoint.zero
     private var scrollRemainder: Double = 0
+    private let dragSender: () -> (CGEvent) -> Void
+    private var dragRelease: (up: CGEvent, send: (CGEvent) -> Void)?
     
     init(
         cursorLocation: @escaping () -> CGPoint? = { CGEvent(source: nil)?.location },
@@ -24,9 +26,14 @@ class MouseSimulator {
         self.cursorLocation = cursorLocation
         self.displayBounds = displayBounds
         self.cachedDisplayBounds = displayBounds()
-        self.postEvent = postEvent ?? { $0.post(tap: .cghidEventTap) }
+        self.postEvent = postEvent ?? { EventDestination.current().send($0) }
         self.postSequence = postEvent.map { sink in { events, _ in events.forEach(sink) } }
             ?? { InputEventSequence.post($0, pauseBefore: $1) }
+        self.dragSender = {
+            if let postEvent { return postEvent }
+            let destination = EventDestination.current()
+            return { InputEventSequence.post([$0], pauseBefore: 1, emit: destination.send) }
+        }
         currentPosition = cursorLocation() ?? .zero
         screenObservation = NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .receive(on: DispatchQueue.main)
@@ -59,15 +66,41 @@ class MouseSimulator {
         
         // 创建鼠标移动事件
         if let event = CGEvent(mouseEventSource: nil,
-                              mouseType: .mouseMoved,
+                              mouseType: dragRelease == nil ? .mouseMoved : .leftMouseDragged,
                               mouseCursorPosition: currentPosition,
                               mouseButton: .left) {
-            postEvent(event)
+            if let dragRelease {
+                dragRelease.send(event)
+            } else {
+                postEvent(event)
+            }
         }
+    }
+
+    // 与点击共用串行队列，避免前一次点击的抬起事件中断本次拖拽。
+    func beginDrag() {
+        let point = cursorLocation() ?? currentPosition
+        guard dragRelease == nil,
+              let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
+                                 mouseCursorPosition: point, mouseButton: .left),
+              let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
+                               mouseCursorPosition: point, mouseButton: .left) else { return }
+        let send = dragSender()
+        dragRelease = (up, send)
+        send(down)
+    }
+
+    func endDrag() {
+        guard let (up, send) = dragRelease else { return }
+        dragRelease = nil
+        up.location = cursorLocation() ?? currentPosition
+        up.timestamp = DispatchTime.now().uptimeNanoseconds
+        send(up)
     }
     
     /// 模拟鼠标点击
     func click(_ button: CGMouseButton, at position: CGPoint? = nil) {
+        guard button != .left || dragRelease == nil else { return }
         let pos = position ?? cursorLocation() ?? currentPosition
         currentPosition = pos
         
@@ -120,29 +153,44 @@ class MouseSimulator {
         }
     }
     
-    /// 处理摇杆输入并转换为鼠标移动
+    /// 每个摇杆独立应用死区和曲线，再按帧合并。回中的摇杆不能清空另一侧的亚像素位移。
+    func handleStickFrame(left: SIMD2<Float>, right: SIMD2<Float>, settings: StickSettings, elapsed: TimeInterval) {
+        func pointer(_ axes: SIMD2<Float>, _ mode: StickSettings.StickMode) -> SIMD2<Float> {
+            guard mode == .mouse else { return .zero }
+            // GameController 向上为正，Quartz 光标向下为正。
+            return pointerVector(SIMD2(axes.x, -axes.y), deadzone: settings.deadzone, curve: settings.accelerationCurve)
+        }
+        func wheel(_ axes: SIMD2<Float>, _ mode: StickSettings.StickMode) -> Float {
+            mode == .scroll ? CurveCalculator.applyDeadzone(axes.y, deadzone: settings.deadzone) : 0
+        }
+
+        let lhs = pointer(left, settings.leftStickMode)
+        let rhs = pointer(right, settings.rightStickMode)
+        let distance = 600 * elapsed * Double(settings.sensitivity)
+        moveSticks(lhs, rhs, distance: distance)
+        let amount = wheel(left, settings.leftStickMode) + wheel(right, settings.rightStickMode)
+        scroll(deltaY: Double(amount) * distance)
+    }
+
+    /// 单摇杆入口使用光标坐标。
     func handleStickInput(x: Float, y: Float, sensitivity: Float, curve: StickSettings.AccelerationCurve, deadzone: Float, elapsed: TimeInterval = 1.0 / 60.0) {
-        // 应用死区
-        let magnitude = sqrt(x * x + y * y)
-        guard magnitude > deadzone else {
+        let vector = pointerVector(SIMD2(x, y), deadzone: deadzone, curve: curve)
+        moveSticks(vector, .zero, distance: 600 * elapsed * Double(sensitivity))
+    }
+
+    private func pointerVector(_ axes: SIMD2<Float>, deadzone: Float, curve: StickSettings.AccelerationCurve) -> SIMD2<Float> {
+        let magnitude = sqrt(axes.x * axes.x + axes.y * axes.y)
+        guard magnitude > deadzone, magnitude > 0, deadzone < 1 else { return .zero }
+        let adjusted = CurveCalculator.applyDeadzone(min(magnitude, 1), deadzone: deadzone)
+        return (axes / magnitude) * curve.apply(adjusted)
+    }
+
+    private func moveSticks(_ left: SIMD2<Float>, _ right: SIMD2<Float>, distance: Double) {
+        guard left != .zero || right != .zero else {
             movementRemainder = .zero
             return
         }
-        
-        // 归一化并重新映射死区外的值
-        let normalizedX = x / magnitude
-        let normalizedY = y / magnitude
-        let adjustedMagnitude = (min(magnitude, 1) - deadzone) / (1.0 - deadzone)
-        
-        // 应用加速曲线
-        let curvedMagnitude = curve.apply(adjustedMagnitude)
-        
-        // 计算最终速度
-        let baseSpeed: CGFloat = 600.0 * CGFloat(elapsed)
-        let dx = CGFloat(normalizedX * curvedMagnitude) * baseSpeed * CGFloat(sensitivity)
-        let dy = CGFloat(normalizedY * curvedMagnitude) * baseSpeed * CGFloat(sensitivity)
-        
-        // 保持原先满速 600 单位/秒，不随采样频率变化。
-        moveMouse(dx: dx, dy: dy)
+        let vector = left + right
+        moveMouse(dx: CGFloat(Double(vector.x) * distance), dy: CGFloat(Double(vector.y) * distance))
     }
 }

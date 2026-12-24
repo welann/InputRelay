@@ -40,11 +40,26 @@ struct MainWindowView: View {
             Divider()
                 .background(AppTheme.border)
 
-            if !permissionManager.hasAccessibilityPermission {
+            if let message = configEngine.message {
+                HStack {
+                    Label(message, systemImage: "exclamationmark.triangle")
+                        .lineLimit(3)
+                        .help(message)
+                    Spacer()
+                    Button("重新加载") { configEngine.loadProfiles() }
+                    Button("关闭") { configEngine.message = nil }
+                }
+                .font(.system(size: 13))
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                .background(AppTheme.warning.opacity(0.12))
+            }
+
+            if !permissionManager.allPermissionsGranted && !permissionManager.hasLimitedAccess {
                 HStack(spacing: 12) {
                     Image(systemName: "exclamationmark.shield")
                         .foregroundStyle(AppTheme.warning)
-                    Text("需要辅助功能权限才能控制键盘和鼠标")
+                    Text("需要系统授权才能模拟键盘和鼠标输入")
                         .font(.system(size: 13))
                         .foregroundStyle(AppTheme.text)
                     Spacer()

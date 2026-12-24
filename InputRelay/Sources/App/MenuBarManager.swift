@@ -73,13 +73,16 @@ final class MenuBarManager: NSObject {
             let item = NSMenuItem(title: "当前配置: \(activeProfile.name)", action: nil, keyEquivalent: "")
             item.isEnabled = false
             menu.addItem(item)
+            let lock = NSMenuItem(title: "锁定当前配置", action: #selector(toggleProfileLock), keyEquivalent: "")
+            lock.target = self
+            lock.state = configEngine.isProfileLocked ? .on : .off
+            menu.addItem(lock)
             menu.addItem(.separator())
         }
 
         // 快速切换配置
-        let recentProfiles = configEngine.profiles.prefix(3)
-        if !recentProfiles.isEmpty {
-            for profile in recentProfiles {
+        if !configEngine.profiles.isEmpty {
+            for profile in configEngine.profiles {
                 let item = NSMenuItem(title: profile.name, action: #selector(switchProfile(_:)), keyEquivalent: "")
                 item.target = self
                 item.representedObject = profile.id
@@ -130,6 +133,10 @@ final class MenuBarManager: NSObject {
     @objc private func toggleMapping() {
         configEngine.isEnabled.toggle()
         updateIcon()
+    }
+
+    @objc private func toggleProfileLock() {
+        configEngine.toggleProfileLock()
     }
 
     @objc func openSettings() {

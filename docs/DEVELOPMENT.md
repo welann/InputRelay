@@ -22,7 +22,7 @@ xcode-select -p
 # 应显示工具链路径
 
 # 克隆仓库
-git clone https://github.com/yourusername/InputRelay.git
+git clone https://github.com/welann/InputRelay.git
 cd InputRelay
 ```
 
@@ -57,7 +57,7 @@ swift build -c release --show-bin-path
 # 输出: .build/arm64-apple-macosx/release
 
 # 3. 运行二进制（不需要 .app bundle）
-.build/arm64-apple-macosx/release/InputRelay
+"$(swift build -c release --show-bin-path)/InputRelay"
 ```
 
 ### 构建脚本详解
@@ -69,7 +69,7 @@ swift build -c release --show-bin-path
 3. 复制可执行文件到 `Contents/MacOS/`
 4. 复制 `Info.plist` 和资源文件
 5. 复制编译产物中的 `.bundle` 资源
-6. 进行 ad-hoc 代码签名
+6. 默认使用临时签名，也可以通过 `CODE_SIGN_IDENTITY` 指定签名身份。最后执行 `codesign --verify --deep --strict` 验证签名。
 
 ## 🧪 测试
 
@@ -80,7 +80,7 @@ swift build -c release --show-bin-path
 open .build/InputRelay.app
 
 # 或直接运行二进制
-.build/arm64-apple-macosx/debug/InputRelay
+"$(swift build -c debug --show-bin-path)/InputRelay"
 ```
 
 ### 调试技巧
@@ -89,33 +89,29 @@ open .build/InputRelay.app
 
 ```bash
 # 运行并查看控制台日志
-.build/arm64-apple-macosx/debug/InputRelay 2>&1 | tee /tmp/inputrelay.log
+"$(swift build -c debug --show-bin-path)/InputRelay" 2>&1 | tee /tmp/inputrelay.log
 ```
 
 **权限问题**:
 
 - 首次运行需要授予辅助功能权限
-- 每次重新构建后，签名会改变，可能需要重新授权
+- 使用临时签名重新构建后，可能需要重新授权
 - 在系统设置中移除旧条目，重新添加
 
-**手柄连接测试**:
+**手柄连接测试**
 
-```bash
-# 检查 HID 设备
-ioreg -p IOUSB -w0 | grep -i gamepad
-```
+打开“手柄状态”，分别检查面键、肩键、扳机和摇杆。多模式设备请选择 Xbox / XInput 模式。应用通过 GameController 的 `extendedGamepad` 读取输入。
 
 ### 单元测试
 
-测试包含手柄事件、权限刷新、双屏鼠标、映射冲突、键盘录入和组合键发送。
+项目使用 Swift Testing。以下第一条命令与 GitHub Actions 一致。
 
 ```bash
-# 运行测试
-swift test
-
-# 测试覆盖率
-swift test --enable-code-coverage
+swift test --disable-xctest
+swift test --disable-xctest --enable-code-coverage
 ```
+
+如遇 Command Line Tools 的宏插件或框架搜索路径问题，请参见本文末尾的“输入与权限回归验证”。
 
 ## 🏗️ 项目结构
 
@@ -130,11 +126,15 @@ InputRelay/
 │   │   └── Utilities/        # 工具类
 │   └── Resources/            # 资源文件
 │       ├── Info.plist        # 应用元数据
-│       └── Presets/          # 预设配置
+│       └── Presets/          # 浏览器与视频播放器的 JSON 配置
+├── Tests/InputRelayTests/    # Swift Testing 用例
 ├── Package.swift             # Swift Package 清单
 ├── build.sh                  # 构建脚本
+├── install.sh                # 安装到当前用户的应用程序目录
 └── docs/                     # 文档
 ```
+
+`Core/DefaultProfiles.swift` 定义首次启动时的全局配置，并从资源包加载浏览器配置。视频播放器模板可在“新建配置”中选择。修改模板时请检查 JSON 能否解码为 `Profile`，并确认打包后的应用也能读取模板。用户配置由 `Core/ProfileStore.swift` 单独保存在 `~/Library/Application Support/InputRelay/Profiles/`。
 
 ## 📝 编码规范
 
@@ -168,9 +168,9 @@ InputRelay/
 @MainActor
 final class GamepadManager: ObservableObject {
     @Published private(set) var isConnected = false
-    
+
     // MARK: - Controller Setup
-    
+
     func start() {
         // 映射需要在其他应用位于前台时继续读取输入。
         GCController.shouldMonitorBackgroundEvents = true
@@ -185,15 +185,21 @@ final class GamepadManager: ObservableObject {
 
 **"SDK is not supported by the compiler"**
 
-这通常是虚假报告，由沙盒阻止 clang 模块缓存导致。解决方案：
+先检查编译器和 SDK 的路径与版本，确认使用的是同一套开发工具。
 
 ```bash
-# 设置自定义缓存目录
-export CLANG_MODULE_CACHE_PATH=/tmp/ir-cache/clang
-export SWIFT_MODULE_CACHE_PATH=/tmp/ir-cache/swift
+swift --version
+xcode-select -p
+xcrun --sdk macosx --show-sdk-path
+xcrun --sdk macosx --show-sdk-version
+```
 
-# 禁用 SwiftPM 嵌套沙盒
-swift build --disable-sandbox
+如果日志同时报告模块缓存目录不可写，可将缓存放到当前项目下。
+
+```bash
+CLANG_MODULE_CACHE_PATH="$PWD/.build/ModuleCache" \
+SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/ModuleCache" \
+./build.sh debug
 ```
 
 **"File not found: Resources"**
@@ -205,7 +211,7 @@ swift build --disable-sandbox
 
 **手柄不响应**
 
-1. 检查菜单栏图标颜色（绿色 = 已连接）
+1. 点击菜单栏狐狸图标，确认菜单显示“手柄已连接”且映射没有暂停
 2. 确认辅助功能权限已授予
 3. 在“手柄状态”检查设备是否被 GameController 识别；多模式设备切换至 Xbox / XInput 模式
 
@@ -216,68 +222,37 @@ swift build --disable-sandbox
 
 ## 🚀 发布流程
 
-### 创建 Release 构建
+### 本地验证
 
 ```bash
-# 1. 更新版本号
-# 编辑 InputRelay/Resources/Info.plist
-#   CFBundleShortVersionString → "1.0.0"
-#   CFBundleVersion → "1"
-
-# 2. 构建 release 版本
+swift test --disable-xctest
 ./build.sh release
-
-# 3. 验证构建产物
-codesign -dv .build/InputRelay.app
+codesign --verify --deep --strict .build/InputRelay.app
 file .build/InputRelay.app/Contents/MacOS/InputRelay
-
-# 4. 测试应用
 open .build/InputRelay.app
 ```
 
-### 创建 DMG（可选）
+### GitHub Actions
 
-```bash
-# 创建磁盘映像
-hdiutil create -volname "InputRelay" \
-    -srcfolder .build/InputRelay.app \
-    -ov -format UDZO \
-    InputRelay-v1.0.0.dmg
-```
+[发布工作流](../.github/workflows/release.yml) 先运行测试，再构建和校验 arm64 应用，最后打包 ZIP。当前使用临时签名，尚未接入 Developer ID 签名和 Apple 公证。
 
-### 代码签名（分发用）
+- 面向 `main` 的 Pull Request 会生成构建产物，保留 14 天。
+- 推送到 `main` 或在该分支上手动运行工作流，成功后会更新 [continuous 预发布版](https://github.com/welann/InputRelay/releases/tag/continuous)。已被新提交取代的构建会跳过发布。
+- 推送 `v主版本.次版本.修订号` 格式的标签，工作流会发布 `InputRelay-vX.Y.Z-arm64.zip` 和 `SHA256SUMS.txt`。具体命令见 [README 的自动构建与发布](../README.md#自动构建与发布)。
 
-对于公开分发，需要 Apple Developer 账号：
-
-```bash
-# 使用开发者证书签名
-codesign --deep --force --verify --verbose \
-    --sign "Developer ID Application: Your Name (TEAM_ID)" \
-    .build/InputRelay.app
-
-# 公证（notarization）
-xcrun notarytool submit InputRelay-v1.0.0.dmg \
-    --apple-id "your@email.com" \
-    --password "app-specific-password" \
-    --team-id "TEAM_ID"
-```
+正式发布时，CI 通过 `INPUTRELAY_VERSION` 传入去掉 `v` 前缀的标签版本，通过 `INPUTRELAY_BUILD_NUMBER` 传入 Actions 运行编号。`build.sh` 在签名前将两者写入应用副本的 `Info.plist`，无需手动修改仓库中的版本号。
 
 ## 📚 相关资源
 
 - [Swift Package Manager](https://swift.org/package-manager/)
-- [IOKit 文档](https://developer.apple.com/documentation/iokit)
+- [GameController 文档](https://developer.apple.com/documentation/gamecontroller)
 - [SwiftUI 教程](https://developer.apple.com/tutorials/swiftui)
-- [HID 使用页表](https://usb.org/sites/default/files/hut1_3_0.pdf)
 
 ## 🤝 贡献
 
 查看 [CONTRIBUTING.md](../CONTRIBUTING.md) 了解如何贡献代码。
 
 ## 输入与权限回归验证
-
-```bash
-swift test
-```
 
 测试使用系统提供的可写手柄快照，覆盖 Xbox 面键/肩键、方向键斜向和松开、独立模拟扳机、摇杆回中、持续采样、映射录入隔离、断连接管、旧配置兼容及权限授予/撤销刷新。真实设备连接、系统权限面板和合成输入仍需实机验证。
 
@@ -291,7 +266,7 @@ swift test --sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk --disab
 
 上述额外参数用于当前 Command Line Tools 的测试插件搜索路径问题，完整 Xcode 环境通常无需指定。在外层沙盒中构建时，可以设置 `INPUTRELAY_DISABLE_SANDBOX=1` 关闭 SwiftPM 的嵌套沙盒；不会关闭外层沙盒。
 
-在外层沙盒内，若新版 `swiftbuild` 的 dSYM 生成任务返回 `Operation not permitted`，可设置 `INPUTRELAY_BUILD_SYSTEM=native` 使用 SwiftPM 的兼容构建后端。此次验证使用以下命令成功生成并校验 release 应用：
+在外层沙盒内，若新版 `swiftbuild` 的 dSYM 生成任务返回 `Operation not permitted`，可设置 `INPUTRELAY_BUILD_SYSTEM=native` 使用 SwiftPM 的兼容构建后端。以下示例使用 macOS 26.5 SDK，请按本机实际路径调整。
 
 ```bash
 CLANG_MODULE_CACHE_PATH="$PWD/.build/ModuleCache" \

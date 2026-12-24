@@ -1,128 +1,69 @@
 {
-  "id": "preset-browser-001",
+  "id": "ECD13A00-77D9-4C69-9AB8-13ED2AE154E1",
   "name": "浏览器专用",
+  "isGlobal": false,
+  "isActive": false,
   "mappings": [
     {
-      "id": "map-browser-001",
-      "button": "buttonA",
-      "action": {
-        "keyboardShortcut": {
-          "keyCode": 36,
-          "modifiers": {
-            "rawValue": 0
-          }
-        }
-      },
+      "id": "FC867242-8884-4BB1-9C00-6BA9212EF1A8",
+      "button": "A",
+      "action": { "keyboardShortcut": { "_0": { "keyCode": 36, "modifiers": 0 } } },
       "enabled": true
     },
     {
-      "id": "map-browser-002",
-      "button": "buttonB",
-      "action": {
-        "keyboardShortcut": {
-          "keyCode": 53,
-          "modifiers": {
-            "rawValue": 0
-          }
-        }
-      },
+      "id": "36AA3480-B51C-434B-B2E4-D887E5104E93",
+      "button": "B",
+      "action": { "keyboardShortcut": { "_0": { "keyCode": 13, "modifiers": 1 } } },
       "enabled": true
     },
     {
-      "id": "map-browser-003",
-      "button": "buttonX",
-      "action": {
-        "keyboardShortcut": {
-          "keyCode": 17,
-          "modifiers": {
-            "rawValue": 1048576
-          }
-        }
-      },
+      "id": "A49CB398-9A27-483D-8D91-20498AB4D64B",
+      "button": "X",
+      "action": { "keyboardShortcut": { "_0": { "keyCode": 17, "modifiers": 1 } } },
       "enabled": true
     },
     {
-      "id": "map-browser-004",
-      "button": "buttonY",
-      "action": {
-        "keyboardShortcut": {
-          "keyCode": 15,
-          "modifiers": {
-            "rawValue": 1048576
-          }
-        }
-      },
+      "id": "3E1399FC-682D-4CE7-9111-253FECE9A560",
+      "button": "Y",
+      "action": { "keyboardShortcut": { "_0": { "keyCode": 15, "modifiers": 1 } } },
       "enabled": true
     },
     {
-      "id": "map-browser-005",
-      "button": "leftShoulder",
-      "action": {
-        "keyboardShortcut": {
-          "keyCode": 33,
-          "modifiers": {
-            "rawValue": 1048576
-          }
-        }
-      },
+      "id": "43905BA7-ECBD-45E9-BF0A-A21F0F75EEFF",
+      "button": "L1",
+      "action": { "keyboardShortcut": { "_0": { "keyCode": 33, "modifiers": 1 } } },
       "enabled": true
     },
     {
-      "id": "map-browser-006",
-      "button": "rightShoulder",
-      "action": {
-        "keyboardShortcut": {
-          "keyCode": 30,
-          "modifiers": {
-            "rawValue": 1048576
-          }
-        }
-      },
+      "id": "5728D0F4-D9BA-4430-907C-39506FD6E498",
+      "button": "R1",
+      "action": { "keyboardShortcut": { "_0": { "keyCode": 30, "modifiers": 1 } } },
       "enabled": true
     },
     {
-      "id": "map-browser-007",
-      "button": "leftTrigger",
-      "action": {
-        "mouseAction": "leftClick"
-      },
+      "id": "72DAA440-8EFF-4AF4-92DB-242641480C13",
+      "button": "L2",
+      "action": { "mouseAction": { "_0": "Left Click" } },
       "enabled": true
     },
     {
-      "id": "map-browser-008",
-      "button": "rightTrigger",
-      "action": {
-        "mouseAction": "rightClick"
-      },
+      "id": "D7E77D49-E2D7-4753-B3E6-7EB0F559D1AD",
+      "button": "R2",
+      "action": { "mouseAction": { "_0": "Right Click" } },
       "enabled": true
     }
   ],
   "appRules": [
-    {
-      "appName": "Safari"
-    },
-    {
-      "bundleID": "com.apple.Safari"
-    },
-    {
-      "appName": "Google Chrome"
-    },
-    {
-      "bundleID": "com.google.Chrome"
-    },
-    {
-      "appName": "Firefox"
-    },
-    {
-      "bundleID": "org.mozilla.firefox"
-    }
+    { "appName": { "_0": "Safari" } },
+    { "appName": { "_0": "Chrome" } },
+    { "appName": { "_0": "Firefox" } },
+    { "bundleID": { "_0": "com.apple.Safari" } }
   ],
   "stickSettings": {
-    "leftStickMode": "mouse",
-    "rightStickMode": "scroll",
+    "leftStickMode": "鼠标移动",
+    "rightStickMode": "滚轮",
     "deadzone": 0.15,
-    "sensitivity": 1.5,
-    "accelerationCurve": "accelerated"
-  },
-  "isActive": false
+    "sensitivity": 1.0,
+    "accelerationCurve": "线性"
+  }
 }

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct AppRuleEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
     let existingRules: [AppRule]
+    let otherProfiles: [Profile]
     let onAdd: (AppRule) -> Bool
     @State private var runningApps: [NSRunningApplication] = []
     @State private var selectedName = ""
@@ -23,6 +24,11 @@ struct AppRuleEditorSheet: View {
     private var isDuplicate: Bool {
         guard let candidate else { return false }
         return existingRules.contains { $0.isEquivalent(to: candidate) }
+    }
+
+    private var otherMatch: Profile? {
+        guard let candidate else { return nil }
+        return otherProfiles.first { $0.appRules.contains { $0.isEquivalent(to: candidate) } }
     }
 
     var body: some View {
@@ -95,13 +101,16 @@ struct AppRuleEditorSheet: View {
                     .foregroundStyle(AppTheme.warning)
             } else if let error {
                 Text(error).foregroundStyle(AppTheme.warning)
+            } else if let otherMatch {
+                Text("「\(otherMatch.name)」也使用这条规则，自动匹配只会选中一份配置。建议移除重复项或使用更具体的条件。")
+                    .foregroundStyle(AppTheme.warning)
             }
             HStack {
                 Button("取消") { dismiss() }.keyboardShortcut(.escape)
                 Spacer()
                 Button("添加") {
                     guard let candidate else { return }
-                    if onAdd(candidate) { dismiss() } else { error = "规则未添加，请检查是否重复。" }
+                    if onAdd(candidate) { dismiss() } else { error = "无法保存规则，请检查配置目录是否可写。" }
                 }
                 .keyboardShortcut(.return)
                 .disabled(candidate == nil || isDuplicate)

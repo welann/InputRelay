@@ -17,7 +17,13 @@ final class GamepadManager: ObservableObject {
     private var displayDirty = true
     private var displayTimer: AnyCancellable?
 
-    var isCapturingInput = false { didSet { updateMotionTimer() } }
+    var isCapturingInput = false {
+        didSet {
+            if isCapturingInput { onCaptureStarted?() }
+            updateMotionTimer()
+        }
+    }
+    var onCaptureStarted: (() -> Void)?
     var onMotionStopped: (() -> Void)?
     var motionEnabled = false { didSet { updateMotionTimer() } }
     var motionSettings = StickSettings() { didSet { updateMotionTimer() } }

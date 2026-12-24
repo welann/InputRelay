@@ -1,232 +1,72 @@
 # InputRelay 安装指南
 
-## 📋 系统要求
+## 系统要求
 
-- macOS 14.0 (Sonoma) 或更高版本
-- 支持的手柄：
-  - 冰原狼 4 代
-  - Xbox 系列手柄
-  - PlayStation DualShock / DualSense
-  - macOS GameController 可识别的其他扩展游戏手柄
+- macOS 14.0 或更高版本。预编译版适用于 Apple Silicon（M 系列）Mac。
+- macOS GameController 能识别的扩展游戏手柄。目前已实测冰原狼 4，其他型号的兼容性请通过“手柄状态”确认。
+- 模拟键盘和鼠标输入需要辅助功能权限。
 
-## 🚀 安装方式
+## 下载发行版
 
-### 方式 1: 下载预编译版本（推荐）
+1. 前往 [Releases](https://github.com/welann/InputRelay/releases)，下载版本对应的 `InputRelay-vX.Y.Z-arm64.zip`。如果想体验主分支的最新改动，可以下载[持续构建版](https://github.com/welann/InputRelay/releases/download/continuous/InputRelay-continuous-arm64.zip)。
+2. 解压 ZIP，将 `InputRelay.app` 拖入“应用程序”文件夹。
+3. 打开应用。当前发行版使用临时签名，尚未经过 Apple 公证。如果 macOS 阻止首次打开，请先确认下载来源，再到“系统设置 → 隐私与安全性”中查看提示。
 
-1. 前往 [Releases](https://github.com/yourusername/InputRelay/releases) 页面
-2. 下载最新的 `InputRelay.dmg`
-3. 打开 DMG 文件
-4. 将 InputRelay 拖入 Applications 文件夹
-5. 首次打开时，右键点击并选择"打开"以绕过 Gatekeeper
+## 从源码构建
 
-### 方式 2: 从源码构建
-
-**前提条件**:
-- Swift 工具链（CommandLineTools 或完整 Xcode 均可）
-- macOS 14+ SDK
-
-**步骤**:
+先安装支持 Swift 6.0 的 Xcode Command Line Tools 或 Xcode。用终端执行以下命令。
 
 ```bash
-# 1. 克隆仓库
-git clone https://github.com/yourusername/InputRelay.git
+git clone https://github.com/welann/InputRelay.git
 cd InputRelay
+./install.sh release
+open "$HOME/Applications/InputRelay.app"
+```
 
-# 2. 运行构建脚本（会编译并打包成 .app）
+安装脚本会构建应用，将其安装到当前用户的 `~/Applications/InputRelay.app` 并注册到 macOS，方便从 Finder 或 Raycast 启动。
+
+如果只想试用构建产物，可以在项目目录执行以下命令，应用会留在 `.build` 下。
+
+```bash
 ./build.sh release
-
-# 3. 打开应用
 open .build/InputRelay.app
 ```
 
-构建脚本会：
-- 使用 `swift build -c release` 编译二进制文件
-- 组装标准 `.app` bundle 结构
-- 复制 Info.plist 和资源文件
-- 进行临时 ad-hoc 签名（方便本机授权辅助功能）
+脚本默认使用本地临时签名。已有代码签名证书时，可以用 `CODE_SIGN_IDENTITY` 指定签名身份。SDK 或 SwiftUI 宏插件问题请参考[开发指南](docs/DEVELOPMENT.md)。
 
-**疑难解答**：如果构建失败，检查 Swift 版本是否匹配 SDK：
+## 首次配置
 
-```bash
-swift --version
-# 应显示 Swift 6.x
+### 授予辅助功能权限
 
-# 如果版本不匹配，可以尝试更新 CommandLineTools：
-# softwareupdate --list
-# softwareupdate --install "Command Line Tools for Xcode-XX.X"
-```
+1. 启动 InputRelay，在主窗口点击“打开系统设置”。
+2. 在“系统设置 → 隐私与安全性”中找到“系统与 App 保护覆盖”（macOS 27.3 起）或“辅助功能”。点击“+”添加正在使用的 `.app`。按 App 授权时只选择要控制的应用。
+3. 切回 InputRelay 检查授权状态。应用会自动刷新。
 
-## ⚙️ 首次配置
+如果系统设置已开启权限，应用仍提示未授权，请在“高级设置”点击“定位当前应用”，核对实际启动路径。重新构建或更换临时签名的应用后，可能需要移除旧条目，重新添加当前副本，再重启 InputRelay。
 
-### 1. 授予辅助功能权限（必需）
+### 连接手柄并验证映射
 
-InputRelay 启动时直接显示浅色主窗口，窗口内提示尚未授予的权限：
+1. 通过蓝牙或 USB 连接手柄。多模式设备请选择 Xbox / XInput 模式。
+2. 在“手柄状态”中检查按键、扳机和摇杆反馈。界面按 Xbox 布局显示 LB / RB、LT / RT、View / Menu。
+3. 首次运行会创建“全局配置”和“浏览器专用”。默认左摇杆移动鼠标，右摇杆滚动页面。将指针移到可滚动的页面上，轻推两个摇杆分别验证。
+4. 点击菜单栏狐狸图标，查看连接状态和当前配置。若菜单显示“恢复映射”，点击它即可重新启用映射。
 
-1. 点击"打开系统设置"按钮
-2. 系统设置会自动跳转到"隐私与安全性"
-3. 在左侧选择"辅助功能"
-4. 找到 InputRelay，打开开关 ✅
+关闭主窗口后，InputRelay 仍在菜单栏运行。点击狐狸图标可重新打开设置、暂停映射或退出。玩游戏前可先暂停映射，以免手柄同时触发桌面操作。
 
-**手动授权步骤**（如果自动引导失败）：
+有关配置复制、应用匹配、锁定配置、按键录入和鼠标拖拽，请参阅[用户指南](docs/USER_GUIDE.md)。
 
-1. 打开"系统设置"
-2. 进入"隐私与安全性" → "辅助功能"
-3. 点击左下角的锁图标解锁
-4. 点击 "+" 按钮
-5. 找到并添加 InputRelay
-6. 确保其开关处于打开状态；应用会每秒刷新，切回窗口时也会重新检测
+## 更新
 
-若系统设置已开启而应用仍显示未授权，请在“高级设置”点击“定位当前应用”，确认授权的是正在运行的 `.app`。重新构建或替换临时签名应用后，移除旧条目并重新添加，再重启 InputRelay。无需额外授予输入监控权限来读取标准手柄。
+到 [Releases](https://github.com/welann/InputRelay/releases) 检查新版本。先从菜单栏退出旧版本，再用解压后的应用替换原路径下的副本。如果使用源码安装，请在更新本地源码后重新执行 `./install.sh release`。重新启动后检查辅助功能权限。
 
-> ⚠️ **重要**: InputRelay 必须获得辅助功能权限才能模拟键盘和鼠标操作。没有此权限，应用无法正常工作。
+## 卸载
 
-### 2. 连接手柄
+1. 在“高级设置”点击“定位当前应用”，让 Finder 选中正在运行的应用。手动安装通常位于 `/Applications/InputRelay.app`，脚本安装位于 `~/Applications/InputRelay.app`，本地测试副本位于项目的 `.build/InputRelay.app`。
+2. 从菜单栏选择“退出”，然后将确认要卸载的应用移到废纸篓。
+3. 在系统设置的辅助功能列表中移除对应条目。
 
-1. 通过蓝牙或 USB 连接你的游戏手柄
-2. 打开主窗口的“手柄状态”，检查设备名称和按键反馈
-3. 多模式设备请选择 Xbox / XInput 模式；按键显示为 LB / RB、LT / RT、View / Menu
+配置保存在 `~/Library/Application Support/InputRelay/Profiles/`，同一用户下的不同应用副本共用该目录。如果只想重装或删除多余副本，请保留它。若要一并清除配置，先[备份配置](docs/USER_GUIDE.md#配置备份)，再将该目录移到废纸篓。
 
-### 3. 选择或创建配置
+## 获取帮助
 
-InputRelay 预置了两个配置：
-
-- **全局配置**: 适用于所有应用的通用映射
-- **浏览器专用**: 针对 Safari/Chrome/Firefox 优化的映射
-
-**创建新配置**:
-
-1. 点击菜单栏图标 → "打开设置"
-2. 在"配置管理"标签中点击"新建配置"
-3. 为配置命名（例如："视频剪辑"）
-4. 添加应用匹配规则（应用名称或 Bundle ID）
-5. 配置按键映射
-
-## 🎮 基础使用
-
-### 快速开始
-
-1. 启动 InputRelay（直接显示主窗口，保留菜单栏入口，不显示 Dock 图标）
-2. 连接手柄（图标变为彩色）
-3. 手柄输入会自动转换为键盘/鼠标操作
-
-### 菜单栏控制
-
-- **单击图标**: 打开快捷菜单
-- **绿色图标**: 手柄已连接，映射已启用
-- **灰色图标**: 手柄未连接或映射已暂停
-
-### 暂停/恢复映射
-
-在菜单中选择"暂停映射"（或按 ⌘P）可以临时禁用所有手柄映射，方便在玩游戏时切换。
-
-## 🔧 高级配置
-
-### 摇杆设置
-
-在配置编辑界面可以调整：
-
-- **左/右摇杆模式**: 鼠标移动、滚轮、禁用
-- **灵敏度**: 0.1 - 5.0（推荐 1.0 - 2.0）
-- **死区**: 0.0 - 0.5（推荐 0.15，避免漂移）
-- **加速曲线**: 
-  - 线性：恒定速度
-  - 加速：小动作慢，大动作快
-  - 精确：全程低速，适合精细操作
-
-### 应用自动切换
-
-配置文件可以绑定到特定应用，InputRelay 会在切换应用时自动激活对应配置：
-
-1. 编辑配置
-2. 添加"应用规则"
-3. 输入应用名称（如"Safari"）或 Bundle ID（如"com.apple.Safari"）
-
-当你切换到匹配的应用时，配置会自动生效。
-
-### 自定义脚本
-
-高级用户可以将按键映射到 Shell 命令或 AppleScript：
-
-```bash
-# 锁定屏幕
-pmset displaysleepnow
-
-# 截图
-screencapture -c
-
-# 调节音量
-osascript -e "set volume 5"
-```
-
-## ❓ 常见问题
-
-### Q: 手柄连接但无响应？
-
-1. 确认已授予辅助功能权限
-2. 检查菜单栏图标是否为绿色
-3. 确认映射未被暂停
-4. 尝试断开重连手柄
-
-### Q: 与游戏冲突？
-
-某些游戏会独占手柄输入。建议：
-- 玩游戏时暂停 InputRelay 映射
-- 或临时退出 InputRelay
-
-### Q: 如何完全卸载？
-
-```bash
-# 1. 退出 InputRelay
-# 2. 删除应用
-rm -rf /Applications/InputRelay.app
-
-# 3. 删除配置文件（可选）
-rm -rf ~/Library/Application\ Support/InputRelay
-
-# 4. 在系统设置中移除辅助功能权限
-```
-
-### Q: 能同时使用键盘鼠标吗？
-
-可以！InputRelay 不会禁用原有的键盘鼠标输入。
-
-### Q: 支持多个手柄吗？
-
-当前版本仅支持一个手柄。多手柄支持计划在未来版本添加。
-
-## 🆘 获取帮助
-
-- 查看 [用户指南](docs/USER_GUIDE.md)
-- 报告问题: [GitHub Issues](https://github.com/yourusername/InputRelay/issues)
-- 查看 [FAQ](README.md#常见问题)
-
-## 🔄 更新
-
-### 检查更新
-
-InputRelay 会在启动时检查新版本（需要网络连接）。
-
-### 手动更新
-
-1. 下载新版本
-2. 退出旧版本
-3. 用新版本替换旧 .app 文件
-4. 重新打开
-
-**注意**: 如果重新构建后辅助功能权限失效，需要：
-1. 在系统设置中移除旧的 InputRelay 条目
-2. 重新添加新构建的版本
-
-### 稳定签名与 SDK 选择
-
-默认使用本地 ad-hoc 签名。若已有代码签名证书，可在构建时指定同一签名身份，减少更新后重新授权的问题：
-
-```bash
-CODE_SIGN_IDENTITY="你的代码签名证书名称" ./build.sh release
-```
-
-如果当前 Command Line Tools 的 macOS 27 SDK 缺少 `SwiftUIMacros` 插件，可以使用已安装的 macOS 26.5 SDK：
-
-```bash
-INPUTRELAY_SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ./build.sh release
-```
+查看[常见问题](README.md#常见问题)，或在 [GitHub Issues](https://github.com/welann/InputRelay/issues) 中附上 macOS 版本、应用版本、手柄型号和复现步骤。

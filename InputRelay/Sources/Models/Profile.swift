@@ -7,7 +7,9 @@ struct Profile: Codable, Identifiable {
     var mappings: [ButtonMapping]
     var appRules: [AppRule]
     var stickSettings: StickSettings
-    var isActive: Bool
+    // 保留旧字段供旧版读取，运行中的激活状态只由配置引擎维护。
+    private let isActive = false
+    let isGlobal: Bool
     
     init(
         id: UUID = UUID(),
@@ -15,14 +17,26 @@ struct Profile: Codable, Identifiable {
         mappings: [ButtonMapping] = [],
         appRules: [AppRule] = [],
         stickSettings: StickSettings = StickSettings(),
-        isActive: Bool = false
+        isGlobal: Bool? = nil
     ) {
         self.id = id
         self.name = name
         self.mappings = mappings
         self.appRules = appRules
         self.stickSettings = stickSettings
-        self.isActive = isActive
+        self.isGlobal = isGlobal ?? (name == "全局配置")
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            id: fields.decode(UUID.self, forKey: .id),
+            name: fields.decode(String.self, forKey: .name),
+            mappings: fields.decode([ButtonMapping].self, forKey: .mappings),
+            appRules: fields.decode([AppRule].self, forKey: .appRules),
+            stickSettings: fields.decode(StickSettings.self, forKey: .stickSettings),
+            isGlobal: fields.decodeIfPresent(Bool.self, forKey: .isGlobal)
+        )
     }
     
     /// 编辑当前绑定时排除自身。
@@ -44,7 +58,7 @@ struct Profile: Codable, Identifiable {
     /// 检查是否匹配给定的应用
     func matches(bundleID: String, appName: String) -> Bool {
         if appRules.isEmpty {
-            return name == "全局配置"
+            return isGlobal
         }
 
         return appRules.contains { $0.matches(bundleID: bundleID, appName: appName) }
@@ -59,14 +73,24 @@ struct Profile: Codable, Identifiable {
     }
 
     static func preferredProfile(in profiles: [Profile], bundleID: String, appName: String) -> Profile? {
-        // 全局配置只兜底，精确 Bundle ID 比名称包含匹配更具体。
-        let explicit = profiles.filter { !$0.appRules.isEmpty && $0.matches(bundleID: bundleID, appName: appName) }
-        return explicit.first(where: { profile in
-            profile.appRules.contains { rule in
-                if case .bundleID = rule { return rule.matches(bundleID: bundleID, appName: appName) }
-                return false
+        // 同级冲突沿用旧版从磁盘加载时的 UUID 顺序，与当前数组顺序无关。
+        var best: Profile?
+        var bestScore = 0
+        for profile in profiles {
+            let score = profile.appRules.reduce(profile.isGlobal ? 1 : 0) { score, rule in
+                guard rule.matches(bundleID: bundleID, appName: appName) else { return score }
+                if case .appName(let name) = rule.normalized {
+                    return max(score, appName.caseInsensitiveCompare(name) == .orderedSame ? 3 : 2)
+                }
+                return 4
             }
-        }) ?? explicit.first ?? profiles.first(where: { $0.name == "全局配置" })
+            guard score > 0 else { continue }
+            if score > bestScore || (score == bestScore && profile.id.uuidString < (best?.id.uuidString ?? "")) {
+                best = profile
+                bestScore = score
+            }
+        }
+        return best
     }
 }
 

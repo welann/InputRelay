@@ -1,312 +1,67 @@
-# InputRelay 架构文档
+# InputRelay 架构
 
-## 系统架构
+InputRelay 是使用 Swift 6 和 Swift Package Manager 构建的 macOS 菜单栏应用。AppKit 管理菜单栏和窗口，SwiftUI 呈现配置编辑器、手柄状态和权限设置。主要状态由主执行器（`@MainActor`）上的 [ConfigurationEngine](../InputRelay/Sources/Core/ConfigurationEngine.swift) 和 [GamepadManager](../InputRelay/Sources/Core/GamepadManager.swift) 管理。
 
-### 整体架构
+```text
+NSWorkspace 前台应用变化 ──→ ConfigurationEngine ←── 菜单栏与配置编辑器
+                                    ↕
+                               ProfileStore ←── 首次加载 DefaultProfiles
 
-```
-┌─────────────────────────────────────────────────────┐
-│                    SwiftUI Layer                     │
-│  ┌──────────┐  ┌──────────┐  ┌─────────────────┐   │
-│  │ MenuBar  │  │  Main    │  │   Settings      │   │
-│  │ Manager  │  │  Window  │  │   Views         │   │
-│  └──────────┘  └──────────┘  └─────────────────┘   │
-└─────────────────────────────────────────────────────┘
-                        │
-                        ▼
-┌─────────────────────────────────────────────────────┐
-│                  Business Logic                      │
-│  ┌──────────────┐  ┌─────────────┐  ┌───────────┐  │
-│  │Configuration │  │  Gamepad    │  │Permission │  │
-│  │   Engine     │  │  Manager    │  │ Manager   │  │
-│  └──────────────┘  └─────────────┘  └───────────┘  │
-└─────────────────────────────────────────────────────┘
-                        │
-                        ▼
-┌─────────────────────────────────────────────────────┐
-│                  System Layer                        │
-│  ┌──────────────┐  ┌─────────────┐  ┌───────────┐  │
-│  │   IOKit      │  │CoreGraphics │  │NSWorkspace│  │
-│  │   (HID)      │  │  (Events)   │  │  (Apps)   │  │
-│  └──────────────┘  └─────────────┘  └───────────┘  │
-└─────────────────────────────────────────────────────┘
+GCController.extendedGamepad → GamepadManager
+                               ├─ 新按键事件 → 映射录入
+                               ├─ 状态快照   → 手柄状态视图
+                               └─ 按键变化与摇杆采样 → ConfigurationEngine
+                                                      ├─ 键盘与鼠标 → CGEvent
+                                                      └─ 自定义脚本 → /bin/sh
 ```
 
-## 核心组件
+## 启动与退出
 
-### 1. GamepadManager
+[AppDelegate](../InputRelay/Sources/App/InputRelayApp.swift) 启动权限监测，初始化配置引擎并注册输入处理回调，然后启动手柄监听，由 [MenuBarManager](../InputRelay/Sources/App/MenuBarManager.swift) 创建菜单栏入口并打开主窗口。关闭窗口后应用继续运行。正常退出时，配置引擎结束拖拽、尝试写入待保存的配置，并等待在途的键鼠事件序列发送完毕。
 
-**职责**: 手柄输入检测和事件分发
+[PermissionManager](../InputRelay/Sources/Utilities/PermissionManager.swift) 每秒及应用重新激活时检查辅助功能授权和键鼠事件发送权限。读取标准手柄通过 GameController 完成。
 
-**关键类**:
-- `GamepadManager`: 主管理类
-- `GamepadEvent`: 手柄事件模型
-- `GamepadButton`: 按键枚举
+[EventDestination](../InputRelay/Sources/Utilities/EventDestination.swift) 区分全局、按应用和禁止发送三种情况。macOS 27.3 起，按应用授权时先用前台应用的 Bundle ID 检查访问范围，快捷键的按下与松开固定发送到同一进程，鼠标交由系统会话分发。被拒绝时不会改用全局 HID。辅助功能检查不提供实际投递回执。
 
-**工作流程**:
-```
-1. IOHIDManager 初始化
-2. 设置设备匹配规则 (Vendor ID / Product ID)
-3. 注册输入回调
-4. 解析 HID 值 → GamepadEvent
-5. 通知订阅者
-```
+## 手柄输入与动作执行
 
-**关键方法**:
-```swift
-func startMonitoring()
-func stopMonitoring()
-func setEventHandler(_ handler: @escaping (GamepadEvent) -> Void)
-func getButtonState(_ button: GamepadButton) -> Float
-```
+`GamepadManager` 开启后台事件监听，每次使用一个支持 `extendedGamepad` 的手柄。设备断开时先将旧输入归零，再接管其他可用手柄。输入值变化回调在主队列更新按键状态和两根摇杆的二维向量。
 
-### 2. MouseSimulator
+| 输入路径 | 处理方式 |
+| --- | --- |
+| 实体按键 | 按下时查找当前配置中该按键已启用的映射。扳机超过 0.5 触发，降至 0.2 或以下才松开，避免在阈值附近重复触发。 |
+| 摇杆 | 连接手柄、启用映射、有当前配置且有效摇杆越过死区时，按显示器刷新率以 60–120 Hz 读取缓存向量。按实际时间间隔计算位移，摇杆回中时停止计时。 |
+| 映射录入 | [MappingEditorSheet](../InputRelay/Sources/Views/MappingEditorSheet.swift) 订阅新按键事件。编辑期间停止常规按键分发与摇杆输出，并结束已有拖拽。 |
+| 状态显示 | 手柄状态页打开、应用处于前台且有可见窗口时，最多每秒刷新 30 次，仅在输入状态变化时更新快照。 |
 
-**职责**: 鼠标操作模拟
+[MouseSimulator](../InputRelay/Sources/Core/MouseSimulator.swift) 对控制指针的摇杆应用径向死区和速度曲线，对滚轮只取纵轴并过滤死区。每帧合并左右摇杆的输出，保留小数位移与滚动量。[DesktopGeometry](../InputRelay/Sources/Utilities/DesktopGeometry.swift) 将指针约束在实际显示器范围内。
 
-**关键方法**:
-```swift
-func moveMouse(dx: Float, dy: Float)
-func clickMouse(_ button: MouseButton)
-func scrollWheel(deltaX: Float, deltaY: Float)
-```
+[KeyboardSimulator](../InputRelay/Sources/Core/KeyboardSimulator.swift) 先构造完整的按下与逆序松开事件。快捷键、鼠标点击和拖拽共用 [InputEventSequence](../InputRelay/Sources/Utilities/InputEventSequence.swift) 的串行队列，普通指针移动与滚动直接发送。
 
-**实现细节**:
-- 使用 CGEvent 创建鼠标事件
-- 通过 CGEventPost 发送到系统
-- 需要辅助功能权限
+**按住左键拖拽**由引擎记录发起按键。鼠标模拟器发送左键按下事件，移动时发送 `leftMouseDragged`，松开原按键时发送左键抬起事件。暂停映射、切换配置、移除该绑定、手柄断开或退出应用也会结束拖拽。
 
-### 3. KeyboardSimulator
+**自定义脚本**由引擎通过 `Process` 启动 `/bin/sh -c`，按当前用户身份执行。绑定触发时没有额外确认，使用外部配置前应先检查其中的脚本。
 
-**职责**: 键盘快捷键模拟
+## 配置匹配与锁定
 
-**关键方法**:
-```swift
-func pressKey(_ keyCode: Int, modifiers: ModifierFlags)
-func typeText(_ text: String)
-```
+引擎读取前台应用，并通过 `NSWorkspace` 监听后续切换。[Profile.preferredProfile](../InputRelay/Sources/Models/Profile.swift) 按以下优先级选择配置。同级冲突时取 UUID 字符串排序最靠前的配置。
 
-**实现细节**:
-- 使用 CGEvent(keyboardEventSource:...)
-- 支持修饰键组合
-- 模拟 keyDown + keyUp 事件
+1. Bundle ID 精确匹配。
+2. 应用名称完全匹配。
+3. 应用名称包含规则文字。
+4. 带有 `isGlobal` 标记的全局配置。
 
-### 4. ConfigurationEngine
+没有匹配项时清空当前配置并停止映射输出。菜单栏勾选“锁定当前配置”后，引擎继续记录前台应用，暂停自动切换。取消锁定或删除当前配置时立即按记录的应用重新匹配。
 
-**职责**: 配置管理和自动切换
+当前配置 ID、锁定状态和映射开关由引擎在内存中维护。切换配置无需写入 JSON。旧文件缺少 `isGlobal` 时，解码器根据“全局配置”这一名称识别全局配置。保存标记后，改名不会改变其全局身份。
 
-**关键类**:
-- `Profile`: 配置文件模型
-- `ButtonMapping`: 按键映射
-- `AppRule`: 应用匹配规则
+## 配置存储与模板
 
-**工作流程**:
-```
-1. 加载本地配置文件
-2. 监听前台应用变化
-3. 匹配应用规则
-4. 激活对应配置
-5. 应用按键映射
-```
+[ProfileStore](../InputRelay/Sources/Core/ProfileStore.swift) 在 `~/Library/Application Support/InputRelay/Profiles/` 中按配置保存 JSON 文件。
 
-**配置切换逻辑**:
-```swift
-前台应用变化
-    ↓
-遍历所有 Profile
-    ↓
-检查 appRules 是否匹配
-    ↓
-    Yes → 激活该 Profile
-    ↓
-    No → 使用全局配置
-```
+- **读取**按文件名排序，记录每个 ID 对应的实际路径。解码失败或 ID 重复时跳过该文件、保留原件并报告警告。删除最后一份配置时写入 `.empty`，避免下次启动重新创建默认配置。
+- **保存**使用原子写入。名称和摇杆设置的连续编辑立即更新内存，停止编辑 300 毫秒后合并写入。重新加载前会先尝试保存待写入的改动。
+- **首次启动**在目录中没有 JSON 文件且没有 `.empty` 标记时，由 [DefaultProfiles](../InputRelay/Sources/Core/DefaultProfiles.swift) 创建全局配置并加载[浏览器预设](../InputRelay/Resources/Presets/browser.json)。
+- **新建与复制**由[配置管理界面](../InputRelay/Sources/Views/ProfileManagementView.swift)发起。新建时可从空白、浏览器或[视频播放器预设](../InputRelay/Resources/Presets/video-player.json)开始，模板会跳过已有的相同应用规则。缺少全局配置时也可重新创建。复制现有配置会为配置和映射生成新 ID，保留按键及摇杆设置，清空应用规则和全局标记，当前激活配置保持不变。
 
-### 5. PermissionManager
-
-**职责**: 系统权限检查和请求
-
-**权限类型**:
-- 辅助功能 (Accessibility) - **必需**
-- 输入监控 (Input Monitoring) - 可选
-
-**检查流程**:
-```swift
-AXIsProcessTrusted() // macOS API
-    ↓
-    false → 引导用户打开系统设置
-    ↓
-    true → 继续运行
-```
-
-## 数据流
-
-### 输入处理流程
-
-```
-手柄按键按下
-    ↓
-IOHIDManager 回调
-    ↓
-GamepadManager 解析事件
-    ↓
-ConfigurationEngine 查找映射
-    ↓
-根据映射类型分发:
-    ├─ KeyboardShortcut → KeyboardSimulator
-    ├─ MouseAction → MouseSimulator
-    └─ CustomScript → Shell 执行
-    ↓
-系统接收模拟事件
-```
-
-### 摇杆处理流程
-
-```
-摇杆移动 (analog value)
-    ↓
-应用死区过滤
-    ↓
-应用加速曲线
-    ↓
-计算速度增量
-    ↓
-MouseSimulator.moveMouse(dx, dy)
-    ↓
-鼠标指针移动
-```
-
-## 配置文件格式
-
-### Profile JSON 结构
-
-```json
-{
-  "id": "uuid",
-  "name": "配置名称",
-  "mappings": [
-    {
-      "id": "uuid",
-      "button": "buttonA",
-      "action": {
-        "keyboardShortcut": {
-          "keyCode": 36,
-          "modifiers": {
-            "rawValue": 8
-          }
-        }
-      },
-      "enabled": true
-    }
-  ],
-  "appRules": [
-    {
-      "appName": "Safari"
-    },
-    {
-      "bundleID": "com.apple.Safari"
-    }
-  ],
-  "stickSettings": {
-    "leftStickMode": "mouse",
-    "rightStickMode": "scroll",
-    "deadzone": 0.15,
-    "sensitivity": 1.0,
-    "accelerationCurve": "linear"
-  },
-  "isActive": false
-}
-```
-
-## 性能考虑
-
-### 1. 输入延迟优化
-
-- 使用高优先级 DispatchQueue
-- 限制事件频率到 60Hz
-- 避免主线程阻塞
-
-### 2. 内存管理
-
-- 弱引用避免循环引用
-- 及时释放 HID 设备
-- 配置文件按需加载
-
-### 3. CPU 占用
-
-- 闲置时不处理事件
-- 使用高效的事件过滤
-- 避免频繁的配置切换
-
-## 安全性
-
-### 1. 权限最小化
-
-- 仅请求必要的辅助功能权限
-- 不请求全盘访问权限
-
-### 2. 沙盒兼容
-
-- 使用 App Group 共享配置
-- 符合 macOS 安全要求
-
-### 3. 脚本安全
-
-- 自定义脚本默认禁用
-- 执行前显示警告
-- 限制脚本权限
-
-## 扩展性
-
-### 添加新的输入设备
-
-1. 在 `GamepadButton` 添加新按键
-2. 在 `GamepadManager` 添加解析逻辑
-3. 更新 UI 可视化
-
-### 添加新的映射类型
-
-1. 扩展 `MappingAction` 枚举
-2. 实现对应的 Simulator
-3. 在 `ConfigurationEngine` 添加分发逻辑
-4. 更新 UI 编辑器
-
-### 添加新的应用规则
-
-1. 扩展 `AppRule` 枚举
-2. 在 `ConfigurationEngine` 添加匹配逻辑
-3. 更新 UI 规则编辑器
-
-## 测试策略
-
-### 单元测试
-
-- GamepadEvent 解析
-- 配置文件序列化/反序列化
-- 应用规则匹配逻辑
-
-### 集成测试
-
-- 手柄连接/断开
-- 配置自动切换
-- 映射执行
-
-### UI 测试
-
-- 配置创建/编辑/删除
-- 映射编辑器
-- 权限引导流程
-
-## 已知限制
-
-1. **手柄兼容性**: 仅支持标准 HID 游戏手柄
-2. **权限要求**: 必须授予辅助功能权限
-3. **游戏冲突**: 某些游戏会独占手柄输入
-4. **系统事件**: 无法模拟某些系统级快捷键
-
-## 未来优化
-
-1. **性能**: 使用 Metal 加速输入处理
-2. **兼容性**: 支持更多手柄型号
-3. **功能**: 添加振动反馈支持
-4. **云端**: 配置文件 iCloud 同步
+构建与实机验证见[开发指南](DEVELOPMENT.md)，行为测试见 [Tests/InputRelayTests](../Tests/InputRelayTests)。

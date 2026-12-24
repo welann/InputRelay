@@ -6,12 +6,17 @@ import Combine
 @MainActor
 final class PermissionManager: ObservableObject {
     @Published private(set) var hasAccessibilityPermission = false
+    @Published private(set) var canPostGlobally = false
+    @Published private(set) var lastTargetStatus: String?
 
     private let accessibilityCheck: () -> Bool
+    private let postEventCheck: () -> Bool
     private var observations = Set<AnyCancellable>()
 
-    init(accessibilityCheck: @escaping () -> Bool = { AXIsProcessTrusted() }) {
+    init(accessibilityCheck: @escaping () -> Bool = { AXIsProcessTrusted() },
+         postEventCheck: @escaping () -> Bool = { EventDestination.hasGlobalAccess() }) {
         self.accessibilityCheck = accessibilityCheck
+        self.postEventCheck = postEventCheck
         checkPermissions()
     }
 
@@ -30,8 +35,19 @@ final class PermissionManager: ObservableObject {
 
     func checkPermissions() {
         let granted = accessibilityCheck()
+        let global = postEventCheck()
+        if canPostGlobally != global { canPostGlobally = global }
         if hasAccessibilityPermission != granted {
             hasAccessibilityPermission = granted
+        }
+        if !hasLimitedAccess {
+            if lastTargetStatus != nil { lastTargetStatus = nil }
+        } else if #available(macOS 27.3, *), let app = NSWorkspace.shared.frontmostApplication,
+                  app.processIdentifier != ProcessInfo.processInfo.processIdentifier, let name = app.localizedName {
+            let target = EventDestination.resolve(global: false, pid: app.processIdentifier,
+                bundleID: app.bundleIdentifier, allowed: EventDestination.isAllowed)
+            let status = "\(name) · \(target == .blocked ? "未获得此 App 的权限" : "允许访问此 App")"
+            if status != lastTargetStatus { lastTargetStatus = status }
         }
     }
 
@@ -40,7 +56,7 @@ final class PermissionManager: ObservableObject {
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
         checkPermissions()
-        if !hasAccessibilityPermission {
+        if !canPostGlobally {
             openSystemPreferences()
         }
     }
@@ -55,5 +71,6 @@ final class PermissionManager: ObservableObject {
     }
 
     var runningApplicationPath: String { Bundle.main.bundleURL.path }
-    var allPermissionsGranted: Bool { hasAccessibilityPermission }
+    var allPermissionsGranted: Bool { canPostGlobally }
+    var hasLimitedAccess: Bool { hasAccessibilityPermission && !canPostGlobally }
 }

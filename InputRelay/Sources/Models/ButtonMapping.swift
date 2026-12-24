@@ -16,7 +16,7 @@ enum MappingAction: Codable, Equatable {
     var displayName: String {
         switch self {
         case .keyboardShortcut(let shortcut): return shortcut.displayString
-        case .mouseAction(let action): return action.rawValue
+        case .mouseAction(let action): return action.displayName
         case .customScript(let script): return "脚本: \(script.prefix(30))"
         case .mouseMovement(let axis, _): return "鼠标\(axis == .horizontal ? "水平" : "垂直")移动"
         }
@@ -24,12 +24,24 @@ enum MappingAction: Codable, Equatable {
 }
 
 /// 鼠标动作
-enum MouseAction: String, Codable {
+enum MouseAction: String, Codable, CaseIterable {
     case leftClick = "Left Click"
+    case leftDrag = "Left Drag"
     case rightClick = "Right Click"
     case middleClick = "Middle Click"
     case scrollUp = "Scroll Up"
     case scrollDown = "Scroll Down"
+
+    var displayName: String {
+        switch self {
+        case .leftClick: "左键单击"
+        case .leftDrag: "按住左键拖拽"
+        case .rightClick: "右键单击"
+        case .middleClick: "中键单击"
+        case .scrollUp: "向上滚动"
+        case .scrollDown: "向下滚动"
+        }
+    }
 }
 
 /// 单个按键的映射配置

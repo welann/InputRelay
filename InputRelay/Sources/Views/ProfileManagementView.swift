@@ -4,9 +4,8 @@ struct ProfileManagementView: View {
     @ObservedObject var configEngine: ConfigurationEngine
     @ObservedObject var gamepadManager: GamepadManager
     
-    @State private var selectedProfile: Profile?
+    @State private var selectedID: UUID?
     @State private var showingNewProfileSheet = false
-    @State private var editingMapping: ButtonMapping?
     
     var body: some View {
         HSplitView {
@@ -23,12 +22,14 @@ struct ProfileManagementView: View {
                         ForEach(configEngine.profiles) { profile in
                             ProfileCard(
                                 profile: profile,
-                                isSelected: selectedProfile?.id == profile.id,
-                                isActive: configEngine.activeProfile?.id == profile.id
+                                isSelected: selectedID == profile.id,
+                                isActive: configEngine.activeProfileID == profile.id
                             ) {
-                                selectedProfile = profile
+                                selectedID = profile.id
                             } onActivate: {
                                 configEngine.activateProfile(profile)
+                            } onDuplicate: {
+                                duplicate(profile)
                             }
                         }
                     }
@@ -55,17 +56,17 @@ struct ProfileManagementView: View {
             .background(AppTheme.surface)
             
             // 右侧：映射编辑
-            if let profile = selectedProfile {
+            if let profile = configEngine.profiles.first(where: { $0.id == selectedID }) {
                 ProfileDetailView(
                     profile: profile,
                     gamepadManager: gamepadManager,
-                    onUpdate: { updated in
-                        configEngine.saveProfile(updated)
-                        selectedProfile = updated
-                    },
+                    otherProfiles: configEngine.profiles.filter { $0.id != profile.id },
+                    onUpdate: { configEngine.saveProfile($0, deferred: $1) },
+                    onDuplicate: { duplicate(profile) },
                     onDelete: {
-                        configEngine.deleteProfile(profile)
-                        selectedProfile = nil
+                        if configEngine.deleteProfile(profile) {
+                            selectedID = configEngine.activeProfileID ?? configEngine.profiles.first?.id
+                        }
                     }
                 )
                 .id(profile.id)
@@ -82,17 +83,17 @@ struct ProfileManagementView: View {
             }
         }
         .sheet(isPresented: $showingNewProfileSheet) {
-            NewProfileSheet { name in
-                let newProfile = Profile(name: name)
-                configEngine.saveProfile(newProfile)
-                selectedProfile = newProfile
-            }
+            NewProfileSheet(engine: configEngine) { selectedID = $0.id }
         }
         .onAppear {
-            if selectedProfile == nil {
-                selectedProfile = configEngine.activeProfile ?? configEngine.profiles.first
+            if selectedID == nil {
+                selectedID = configEngine.activeProfileID ?? configEngine.profiles.first?.id
             }
         }
+    }
+
+    private func duplicate(_ profile: Profile) {
+        if let copy = configEngine.duplicateProfile(profile) { selectedID = copy.id }
     }
 }
 
@@ -102,6 +103,7 @@ struct ProfileCard: View {
     let isActive: Bool
     let onSelect: () -> Void
     let onActivate: () -> Void
+    let onDuplicate: () -> Void
     
     var body: some View {
         HStack(spacing: 12) {
@@ -120,7 +122,7 @@ struct ProfileCard: View {
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(AppTheme.text)
                 
-                Text("\(profile.mappings.count) 个映射")
+                Text((profile.isGlobal ? "全局 · " : "") + "\(profile.mappings.count) 个映射")
                     .font(.system(size: 12))
                     .foregroundColor(AppTheme.muted)
                 
@@ -155,6 +157,7 @@ struct ProfileCard: View {
             onSelect()
         }
         .contextMenu {
+            Button("复制配置", action: onDuplicate)
             Button(isActive ? "当前配置" : "激活此配置") {
                 if !isActive {
                     onActivate()
@@ -167,38 +170,74 @@ struct ProfileCard: View {
 struct NewProfileSheet: View {
     @Environment(\.dismiss) var dismiss
     @State private var profileName = ""
-    let onCreate: (String) -> Void
-    
+    @ObservedObject var engine: ConfigurationEngine
+    let onCreate: (Profile) -> Void
+    @State private var template: Template = .blank
+    @State private var error: String?
+
+    private enum Template: String, CaseIterable {
+        case blank = "空白"
+        case browser = "浏览器"
+        case video = "视频播放器"
+        case global = "全局配置"
+    }
+
+    private var name: String { profileName.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(alignment: .leading, spacing: 16) {
             Text("新建配置")
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundColor(AppTheme.text)
-            
+            Picker("模板", selection: $template) {
+                ForEach(Template.allCases.filter { $0 != .global || !engine.profiles.contains(where: \.isGlobal) }, id: \.self) {
+                    Text($0.rawValue).tag($0)
+                }
+            }
+            .onChange(of: template) { old, new in
+                if name.isEmpty || name == old.rawValue {
+                    profileName = new == .blank ? "" : new.rawValue
+                }
+                error = nil
+            }
             TextField("配置名称", text: $profileName)
-                .textFieldStyle(PlainTextFieldStyle())
-                .padding(12)
-                .background(AppTheme.inset)
-                .cornerRadius(8)
-                .foregroundColor(AppTheme.text)
-            
-            HStack(spacing: 12) {
-                Button("取消") {
-                    dismiss()
-                }
-                .keyboardShortcut(.escape)
-                
-                Button("创建") {
-                    guard !profileName.isEmpty else { return }
-                    onCreate(profileName)
-                    dismiss()
-                }
-                .keyboardShortcut(.return)
-                .disabled(profileName.isEmpty)
+                .textFieldStyle(.roundedBorder)
+            if template == .browser || template == .video {
+                Text("模板包含应用匹配规则。已有相同规则时会跳过重复项。")
+                    .foregroundColor(AppTheme.secondary)
+                    .font(.caption)
+            }
+            if let error { Text(error).foregroundColor(AppTheme.danger) }
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }.keyboardShortcut(.escape)
+                Button("创建", action: create)
+                    .keyboardShortcut(.return)
+                    .disabled(name.isEmpty)
             }
         }
         .padding(24)
         .frame(width: 400)
         .background(AppTheme.surface)
+    }
+
+    private func create() {
+        do {
+            var profile: Profile
+            switch template {
+            case .blank: profile = Profile(name: name, isGlobal: false)
+            case .global: profile = DefaultProfiles.makeGlobal()
+            case .browser: profile = try DefaultProfiles.load(.browser, excludingRulesIn: engine.profiles)
+            case .video: profile = try DefaultProfiles.load(.videoPlayer, excludingRulesIn: engine.profiles)
+            }
+            profile.name = name
+            if engine.saveProfile(profile) {
+                onCreate(profile)
+                dismiss()
+            } else {
+                error = engine.message
+            }
+        } catch {
+            self.error = "无法打开模板。\(error.localizedDescription)"
+        }
     }
 }

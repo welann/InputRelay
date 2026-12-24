@@ -25,6 +25,50 @@ struct MouseMotionTests {
         #expect(cursor == CGPoint(x: 102, y: 98))
     }
 
+    @Test func idleMouseStickDoesNotEraseSlowMovement() {
+        let settings = StickSettings(leftStickMode: .mouse, rightStickMode: .mouse)
+        for frequency in [60, 120] {
+            for activeLeft in [true, false] {
+                var cursor = CGPoint.zero
+                let simulator = MouseSimulator(cursorLocation: { cursor }, displayBounds: { [] },
+                    postEvent: { cursor = $0.location })
+                let active = SIMD2<Float>(0.2, 0)
+                let resting = SIMD2<Float>(0.05, 0)
+                for _ in 0..<frequency {
+                    simulator.handleStickFrame(left: activeLeft ? active : resting, right: activeLeft ? resting : active,
+                                               settings: settings, elapsed: 1.0 / Double(frequency))
+                }
+                #expect(cursor == CGPoint(x: 35, y: 0))
+            }
+        }
+    }
+
+    @Test func bothMouseSticksShareOneMovePerFrame() {
+        var events: [CGEvent] = []
+        let simulator = MouseSimulator(cursorLocation: { CGPoint(x: 50, y: 50) }, displayBounds: { [] },
+            postEvent: { events.append($0) })
+        let settings = StickSettings(leftStickMode: .mouse, rightStickMode: .mouse)
+        simulator.handleStickFrame(left: SIMD2(1, 0), right: SIMD2(0, 1), settings: settings, elapsed: 1.0 / 60)
+        #expect(events.map(\.type) == [.mouseMoved])
+        #expect(events.first?.location == CGPoint(x: 60, y: 40))
+        simulator.handleStickFrame(left: SIMD2(-1, 0), right: SIMD2(1, 0), settings: settings, elapsed: 1.0 / 60)
+        #expect(events.count == 1)
+    }
+
+    @Test func mixedAndDisabledStickModesKeepScrollingIndependent() {
+        var events: [CGEvent] = []
+        let simulator = MouseSimulator(cursorLocation: { .zero }, displayBounds: { [] },
+            postEvent: { events.append($0) })
+        simulator.handleStickFrame(left: SIMD2(1, 0), right: SIMD2(0, 1), settings: StickSettings(), elapsed: 1.0 / 60)
+        #expect(events.map(\.type) == [.mouseMoved, .scrollWheel])
+        #expect(events.first?.location == CGPoint(x: 10, y: 0))
+        #expect(events.last?.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == 10)
+        events.removeAll()
+        let settings = StickSettings(leftStickMode: .disabled, rightStickMode: .scroll)
+        simulator.handleStickFrame(left: SIMD2(0, 1), right: SIMD2(1, 0), settings: settings, elapsed: 1.0 / 60)
+        #expect(events.isEmpty)
+    }
+
     @Test func scrollingAccumulatesFractionsAndResetsAtRest() {
         var events: [CGEvent] = []
         let simulator = MouseSimulator(cursorLocation: { .zero }, displayBounds: { [] },

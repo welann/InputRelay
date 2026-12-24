@@ -6,12 +6,17 @@ import Foundation
 enum InputEventSequence {
     private static let queue = DispatchQueue(label: "InputRelay.event-sequences", qos: .userInteractive)
 
+    static func finishBeforeTermination() {
+        queue.sync {}
+    }
+
     static func post(_ events: [CGEvent], pauseBefore: Int, delay: TimeInterval = 0.01,
-                     emit: @escaping (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }) {
+                     emit: ((CGEvent) -> Void)? = nil) {
+        let deliver = emit ?? EventDestination.current().send
         queue.async(execute: DispatchWorkItem {
             for (index, event) in events.enumerated() {
                 if index == pauseBefore { Thread.sleep(forTimeInterval: delay) }
-                emit(event)
+                deliver(event)
             }
         })
     }

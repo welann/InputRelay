@@ -142,7 +142,7 @@ struct MappingEditorSheet: View {
                     case .script: CustomScriptEditor(script: $customScript)
                     }
                     if saveRejected {
-                        Text("绑定发生冲突，未保存。请重新选键或确认替换。")
+                        Text("映射未保存。请检查按键冲突以及配置目录是否可写。")
                             .foregroundStyle(AppTheme.warning)
                     }
                 }
@@ -309,12 +309,12 @@ struct MouseActionEditor: View {
     
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach([MouseAction.leftClick, .rightClick, .middleClick, .scrollUp, .scrollDown], id: \.self) { mouseAction in
+            ForEach(MouseAction.allCases, id: \.self) { mouseAction in
                 Button(action: { action = mouseAction }) {
                     HStack {
                         Image(systemName: action == mouseAction ? "circle.fill" : "circle")
                             .foregroundColor(AppTheme.accent)
-                        Text(mouseAction.rawValue)
+                        Text(mouseAction.displayName)
                             .font(.system(size: 14))
                             .foregroundColor(AppTheme.text)
                         Spacer()
@@ -340,6 +340,9 @@ struct CustomScriptEditor: View {
             Text("Shell 命令")
                 .font(.system(size: 12))
                 .foregroundColor(AppTheme.muted)
+            Text("按键会直接运行这里的命令。请先核对脚本内容，避免在命令中保存密码。")
+                .font(.caption)
+                .foregroundStyle(AppTheme.secondary)
             
             TextEditor(text: $script)
                 .font(.system(size: 13, design: .monospaced))

@@ -3,10 +3,13 @@ import SwiftUI
 struct ProfileDetailView: View {
     var profile: Profile
     @ObservedObject var gamepadManager: GamepadManager
-    let onUpdate: (Profile) -> Void
+    let otherProfiles: [Profile]
+    let onUpdate: (Profile, Bool) -> Bool
+    let onDuplicate: () -> Void
     let onDelete: () -> Void
     
-    @State private var editingProfile: Profile
+    @State private var nameDraft: String?
+    @FocusState private var editingName: Bool
     @State private var editorSession: MappingEditorSession?
     @State private var showingDeleteAlert = false
     @State private var showingAppRuleSheet = false
@@ -16,26 +19,36 @@ struct ProfileDetailView: View {
         let mapping: ButtonMapping?
     }
     
-    init(profile: Profile, gamepadManager: GamepadManager, onUpdate: @escaping (Profile) -> Void, onDelete: @escaping () -> Void) {
-        self.profile = profile
-        self.gamepadManager = gamepadManager
-        self.onUpdate = onUpdate
-        self.onDelete = onDelete
-        self._editingProfile = State(initialValue: profile)
-    }
-    
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 // 标题栏
                 HStack {
-                    TextField("配置名称", text: $editingProfile.name)
+                    TextField("配置名称", text: Binding(
+                        get: { nameDraft ?? profile.name },
+                        set: { text in
+                            nameDraft = text
+                            let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !name.isEmpty, profile.name != name else { return }
+                            var updated = profile
+                            updated.name = name
+                            _ = onUpdate(updated, true)
+                        }
+                    ))
+                        .focused($editingName)
+                        .onSubmit { editingName = false }
+                        .onChange(of: editingName) { if !editingName { nameDraft = nil } }
                         .font(.system(size: 24, weight: .bold))
                         .foregroundColor(AppTheme.text)
                         .textFieldStyle(PlainTextFieldStyle())
                     
                     Spacer()
                     
+                    Button(action: onDuplicate) {
+                        Label("复制配置", systemImage: "doc.on.doc")
+                    }
+                    .help("复制按键映射和摇杆设置，副本的应用匹配规则留空")
+
                     Button(action: { showingDeleteAlert = true }) {
                         Image(systemName: "trash")
                             .foregroundColor(AppTheme.danger)
@@ -50,17 +63,18 @@ struct ProfileDetailView: View {
                         .foregroundColor(AppTheme.secondary)
                     
                     VStack(alignment: .leading, spacing: 8) {
-                        ForEach(editingProfile.appRules.indices, id: \.self) { index in
+                        ForEach(profile.appRules.indices, id: \.self) { index in
                             HStack {
-                                Text(editingProfile.appRules[index].displayString)
+                                Text(profile.appRules[index].displayString)
                                     .font(.system(size: 13))
                                     .foregroundColor(AppTheme.text)
                                 
                                 Spacer()
                                 
                                 Button(action: {
-                                    editingProfile.appRules.remove(at: index)
-                                    saveChanges()
+                                    var updated = profile
+                                    updated.appRules.remove(at: index)
+                                    _ = onUpdate(updated, false)
                                 }) {
                                     Image(systemName: "xmark.circle.fill")
                                         .foregroundColor(AppTheme.muted)
@@ -88,7 +102,14 @@ struct ProfileDetailView: View {
                 .cornerRadius(12)
                 
                 // 摇杆设置
-                StickSettingsSection(settings: $editingProfile.stickSettings, onChange: saveChanges)
+                StickSettingsSection(settings: Binding(
+                    get: { profile.stickSettings },
+                    set: { settings in
+                        var updated = profile
+                        updated.stickSettings = settings
+                        _ = onUpdate(updated, true)
+                    }
+                ))
                 
                 // 按键映射列表
                 VStack(alignment: .leading, spacing: 12) {
@@ -112,14 +133,14 @@ struct ProfileDetailView: View {
                         .buttonStyle(PlainButtonStyle())
                     }
                     
-                    if editingProfile.mappings.isEmpty {
+                    if profile.mappings.isEmpty {
                         Text("暂无映射，点击上方按钮添加")
                             .font(.system(size: 13))
                             .foregroundColor(AppTheme.muted)
                             .padding()
                     } else {
                         VStack(spacing: 8) {
-                            ForEach(editingProfile.mappings) { mapping in
+                            ForEach(profile.mappings) { mapping in
                                 MappingRow(mapping: mapping) {
                                     editorSession = MappingEditorSession(mapping: mapping)
                                 } onToggle: {
@@ -141,20 +162,20 @@ struct ProfileDetailView: View {
         .sheet(item: $editorSession) { session in
             MappingEditorSheet(
                 mapping: session.mapping,
-                existingMappings: editingProfile.mappings,
+                existingMappings: profile.mappings,
                 gamepadManager: gamepadManager,
                 onSave: { newMapping, replace in
-                    guard editingProfile.storeMapping(newMapping, replacingConflicts: replace) else { return false }
-                    saveChanges()
-                    return true
+                    var updated = profile
+                    guard updated.storeMapping(newMapping, replacingConflicts: replace) else { return false }
+                    return onUpdate(updated, false)
                 }
             )
         }
         .sheet(isPresented: $showingAppRuleSheet) {
-            AppRuleEditorSheet(existingRules: editingProfile.appRules) { rule in
-                guard editingProfile.addAppRule(rule) else { return false }
-                saveChanges()
-                return true
+            AppRuleEditorSheet(existingRules: profile.appRules, otherProfiles: otherProfiles) { rule in
+                var updated = profile
+                guard updated.addAppRule(rule) else { return false }
+                return onUpdate(updated, false)
             }
         }
         .alert("删除配置", isPresented: $showingDeleteAlert) {
@@ -167,20 +188,18 @@ struct ProfileDetailView: View {
         }
     }
     
-    private func saveChanges() {
-        onUpdate(editingProfile)
-    }
-    
     private func toggleMapping(_ mapping: ButtonMapping) {
-        if let index = editingProfile.mappings.firstIndex(where: { $0.id == mapping.id }) {
-            editingProfile.mappings[index].enabled.toggle()
-            saveChanges()
+        var updated = profile
+        if let index = updated.mappings.firstIndex(where: { $0.id == mapping.id }) {
+            updated.mappings[index].enabled.toggle()
+            _ = onUpdate(updated, false)
         }
     }
-    
+
     private func deleteMapping(_ mapping: ButtonMapping) {
-        editingProfile.mappings.removeAll { $0.id == mapping.id }
-        saveChanges()
+        var updated = profile
+        updated.mappings.removeAll { $0.id == mapping.id }
+        _ = onUpdate(updated, false)
     }
 }
 
@@ -241,7 +260,6 @@ struct MappingRow: View {
 
 struct StickSettingsSection: View {
     @Binding var settings: StickSettings
-    let onChange: () -> Void
     
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -263,7 +281,6 @@ struct StickSettingsSection: View {
                         }
                     }
                     .pickerStyle(SegmentedPickerStyle())
-                    .onChange(of: settings.leftStickMode) { onChange() }
                 }
                 
                 // 右摇杆模式
@@ -279,7 +296,6 @@ struct StickSettingsSection: View {
                         }
                     }
                     .pickerStyle(SegmentedPickerStyle())
-                    .onChange(of: settings.rightStickMode) { onChange() }
                 }
                 
                 // 灵敏度
@@ -294,7 +310,6 @@ struct StickSettingsSection: View {
                             .foregroundColor(AppTheme.secondary)
                     }
                     Slider(value: $settings.sensitivity, in: 0.1...5.0, step: 0.1)
-                        .onChange(of: settings.sensitivity) { onChange() }
                 }
                 
                 // 死区
@@ -309,7 +324,6 @@ struct StickSettingsSection: View {
                             .foregroundColor(AppTheme.secondary)
                     }
                     Slider(value: $settings.deadzone, in: 0.0...0.5, step: 0.01)
-                        .onChange(of: settings.deadzone) { onChange() }
                 }
                 
                 // 加速曲线
@@ -325,7 +339,6 @@ struct StickSettingsSection: View {
                         }
                     }
                     .pickerStyle(SegmentedPickerStyle())
-                    .onChange(of: settings.accelerationCurve) { onChange() }
                 }
             }
         }

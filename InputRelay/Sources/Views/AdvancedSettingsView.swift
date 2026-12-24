@@ -13,13 +13,20 @@ struct AdvancedSettingsView: View {
                         .foregroundColor(AppTheme.text)
                     
                     PermissionCard(
-                        title: "辅助功能",
-                        description: "允许 InputRelay 模拟键盘和鼠标操作",
-                        isGranted: permissionManager.hasAccessibilityPermission,
+                        title: "键盘与鼠标控制",
+                        description: permissionManager.hasLimitedAccess
+                            ? "仅向获准的前台 App 发送输入。系统仍可能限制指针移动、点击或滚动。"
+                            : "允许 InputRelay 模拟键盘和鼠标操作",
+                        isGranted: permissionManager.canPostGlobally,
+                        limited: permissionManager.hasLimitedAccess,
                         onRequest: {
                             permissionManager.requestAccessibilityPermission()
                         }
                     )
+
+                    if let status = permissionManager.lastTargetStatus {
+                        InfoRow(label: "最近检测", value: status)
+                    }
 
                     HStack {
                         Button("重新检测") { permissionManager.checkPermissions() }
@@ -36,7 +43,9 @@ struct AdvancedSettingsView: View {
                         HStack(spacing: 12) {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .foregroundColor(AppTheme.warning)
-                            Text("授权后会自动刷新。如果系统设置已开启但这里仍未授权，请移除旧条目，再添加上方路径的 InputRelay；更新本地构建后可能需要重新授权并重启应用。")
+                            Text(permissionManager.hasLimitedAccess
+                                 ? "请将目标 App 切到前台。授权检查只表示允许访问，无法确认目标 App 是否收到了输入。"
+                                 : "在系统设置的“隐私与安全”中查看“辅助功能”或“系统与 App 保护覆盖”。如果更新后权限失效，请核对上方路径并重新添加当前副本。")
                                 .font(.system(size: 13))
                                 .foregroundColor(AppTheme.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -57,7 +66,7 @@ struct AdvancedSettingsView: View {
                         .foregroundColor(AppTheme.text)
                     
                     VStack(alignment: .leading, spacing: 12) {
-                        InfoRow(label: "版本", value: "1.0.0")
+                        InfoRow(label: "版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "开发版本")
                         InfoRow(label: "构建", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "开发版本")
                         InfoRow(label: "按键布局", value: "Xbox · A / B / X / Y · LB / RB · LT / RT")
                         InfoRow(label: "支持的设备", value: "macOS 可识别的扩展游戏手柄")
@@ -126,6 +135,7 @@ struct PermissionCard: View {
     let title: String
     let description: String
     let isGranted: Bool
+    let limited: Bool
     let onRequest: () -> Void
     
     var body: some View {
@@ -145,7 +155,7 @@ struct PermissionCard: View {
                 
                 if !isGranted {
                     Button(action: onRequest) {
-                        Text("授予权限")
+                        Text(limited ? "管理权限" : "授予权限")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundColor(AppTheme.accent)
                     }
@@ -156,7 +166,7 @@ struct PermissionCard: View {
             
             Spacer()
             
-            Text(isGranted ? "已授权" : "未授权")
+            Text(isGranted ? "全局可用" : (limited ? "按 App 授权" : "未授权"))
                 .font(.system(size: 12))
                 .foregroundColor(isGranted ? AppTheme.success : AppTheme.warning)
                 .padding(.horizontal, 12)
